@@ -2722,6 +2722,7 @@ function computeChecklist(){
       if(!bookHasCover(b)) missing.push("cover");
       if(!bookHasAllPrices(b)) missing.push("price");
       if(b.swagPack === "Yes" && !(parseFloat(b.swagPrice) > 0)) missing.push("swag pack price");
+      if(b.swagPack === "Yes" && b.isSeries === "Yes" && !b.swagSame) missing.push("answer on whether the swag pack is the same for the whole series");
       if(missing.length){
         rows.push({
           label: `"${truncatePreview(b.title, 30)}" is missing ${missing.length>1 ? "a " : "a "}${missing.join(" and ")}`,
@@ -4693,7 +4694,7 @@ function emptyPreorderBook(){
     title: "", regularPrice: "", soireePrice: "", tagLine: "", blurb: "",
     coverUrl: "", coverUploadedAt: null,
     bookKind: "", specialEditionNote: "",
-    isSeries: "", seriesName: "", seriesBookNumber: "", seriesTotalBooks: "",
+    isSeries: "", swagSame: "", seriesName: "", seriesBookNumber: "", seriesTotalBooks: "",
     seriesRegularPrice: "", seriesSoireePrice: "",
     _expanded: true
   };
@@ -5406,6 +5407,15 @@ function seriesBooksFor(book){
   return (currentData.preorderBooksList || []).filter(b =>
     b && b.isSeries === "Yes" && (b.seriesName || "").trim().toLowerCase() === name);
 }
+// "Same swag pack for every book in the series": copies the pack and price to the series' other
+// books so the storefront can offer just one swag pack for the whole series.
+function syncSharedSwag(){
+  const list = (currentData && currentData.preorderBooksList) || [];
+  list.forEach(b => {
+    if(!b || b.isSeries !== "Yes" || b.swagSame !== "Yes" || b.swagPack !== "Yes" || !(b.seriesName || "").trim()) return;
+    seriesBooksFor(b).forEach(x => { if(x !== b){ x.swagPack = "Yes"; x.swagPrice = b.swagPrice; x.swagSame = "Yes"; } });
+  });
+}
 function seriesSumForFormat(book, fmt, useSoiree){
   if(fmt !== "paperback" && fmt !== "hardcover") return null;
   const books = seriesBooksFor(book);
@@ -5518,6 +5528,7 @@ function seriesDiscountText(d){
 // author typed their own price) are left alone.
 function recomputeSeriesPrices(){
   recomputeBookSoireePrices();
+  try{ syncSharedSwag(); }catch(e){}
   const list = (currentData && currentData.preorderBooksList) || [];
   const seen = {};
   list.forEach(b=>{
@@ -5689,17 +5700,39 @@ function buildPreorderBookEntryExpanded(book, index, onChange, onTitleChange){
   swagPriceInp.placeholder = "e.g. 5.00";
   swagPriceInp.style.maxWidth = "160px";
   swagPriceInp.value = book.swagPrice || "";
-  swagPriceInp.addEventListener('input', ()=>{ book.swagPrice = swagPriceInp.value; });
+  swagPriceInp.addEventListener('input', ()=>{ book.swagPrice = swagPriceInp.value; if(book.swagSame === "Yes") syncSharedSwag(); });
   swagPriceWrap.appendChild(swagPriceInp);
   swagField.appendChild(swagPriceWrap);
+  // Series books only: is it the same swag pack for every book in the series?
+  const swagSameWrap = document.createElement('div');
+  swagSameWrap.style.cssText = "margin-top:12px;";
+  swagSameWrap.innerHTML = `<label style="display:block;margin-bottom:2px;">Same swag pack for every book in the series?</label>
+    <div class="help" style="margin-top:2px;font-size:12px;">If yes, buyers only need one swag pack for the whole series.</div>`;
+  const swagSameRow = document.createElement('div');
+  swagSameRow.style.cssText = "display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;";
+  const swagSameYes = document.createElement('button'); swagSameYes.type = "button"; swagSameYes.textContent = "Yes";
+  const swagSameNo = document.createElement('button'); swagSameNo.type = "button"; swagSameNo.textContent = "No";
+  [swagSameYes, swagSameNo].forEach(b => swagSameRow.appendChild(b));
+  swagSameWrap.appendChild(swagSameRow);
+  swagField.appendChild(swagSameWrap);
   function paintSwag(){
     const on = book.swagPack === "Yes";
     swagYes.className = "btn btn-compact " + (on ? "btn-primary" : "btn-secondary");
     swagNo.className = "btn btn-compact " + (!on ? "btn-primary" : "btn-secondary");
     swagPriceWrap.style.display = on ? "block" : "none";
+    const ser = book.isSeries === "Yes";
+    swagSameWrap.style.display = (on && ser) ? "block" : "none";
+    swagSameYes.className = "btn btn-compact " + (book.swagSame === "Yes" ? "btn-primary" : "btn-secondary");
+    swagSameNo.className = "btn btn-compact " + (book.swagSame === "No" ? "btn-primary" : "btn-secondary");
   }
   swagYes.onclick = () => { book.swagPack = "Yes"; paintSwag(); swagPriceInp.focus(); };
-  swagNo.onclick = () => { book.swagPack = "No"; paintSwag(); };
+  swagNo.onclick = () => { book.swagPack = "No"; book.swagSame = ""; paintSwag(); };
+  swagSameYes.onclick = () => { book.swagSame = "Yes"; syncSharedSwag(); paintSwag(); };
+  swagSameNo.onclick = () => {
+    book.swagSame = "No";
+    seriesBooksFor(book).forEach(x => { x.swagSame = "No"; });
+    paintSwag();
+  };
   paintSwag();
   wrap.appendChild(swagField);
 
@@ -6040,7 +6073,7 @@ function buildPreorderBookEntryExpanded(book, index, onChange, onTitleChange){
   const seriesField = document.createElement('div');
   seriesField.className = "field";
   seriesField.innerHTML = `<label>Is this book part of a series?</label>`;
-  wrap.appendChild(seriesField);
+  wrap.insertBefore(seriesField, swagField);   // the series question sits just above the swag pack question
 
   const seriesToggleRow = document.createElement('div');
   seriesToggleRow.className = "btn-row";
@@ -6537,6 +6570,7 @@ function buildPreorderBookEntryExpanded(book, index, onChange, onTitleChange){
     book.isSeries = "Yes";
     styleSeriesToggle();
     renderSeriesDetails();
+    paintSwag();
   };
   seriesNoBtn.onclick = () => {
     book.isSeries = "No";
@@ -6544,8 +6578,10 @@ function buildPreorderBookEntryExpanded(book, index, onChange, onTitleChange){
     book.seriesRegularPrice = ""; book.seriesSoireePrice = "";
     book.seriesFormats = []; book.seriesFormatPrices = {}; book.seriesDiscount = null;
     book.seriesHasCover = ""; book.seriesCoverUrl = ""; book.seriesCoverUploadedAt = null;
+    book.swagSame = "";
     styleSeriesToggle();
     renderSeriesDetails();
+    paintSwag();
   };
   styleSeriesToggle();
   renderSeriesDetails();
