@@ -1860,7 +1860,7 @@ function renderAuthorSelect(){
   // Sits right under the logo so authors see it without scrolling past the name list.
   const graphicsBtn = document.createElement('button');
   graphicsBtn.className = "btn btn-secondary btn-block";
-  graphicsBtn.style.cssText = "margin:4px 0 14px";
+  graphicsBtn.style.cssText = "margin:4px 0 14px;background:var(--white);box-shadow:0 4px 24px rgba(12,30,61,0.08)";
   graphicsBtn.textContent = "Get Soirée Graphics";
   graphicsBtn.onclick = () => { currentScreen = "graphics"; render(); };
   app.appendChild(graphicsBtn);
