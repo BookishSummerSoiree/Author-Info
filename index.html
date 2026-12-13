@@ -1454,17 +1454,19 @@ async function _fbReq(path, method, body){
 
 function _prizeRecordFor(id, d, author, slug, data, now){
   const bookish = d.isBook;
-  const notes = d.kind === "undecided"
+  const notes = d.kind === "swag"
+    ? "Auto-added from Author Info: the author is adding swag to the tote bags."
+    : d.kind === "undecided"
     ? "Auto-added from Author Info. The author hasn't decided which prize this will be yet (prize " + d.copy + " of " + d.total + ")."
     : "Auto-added from Author Info."
     + (d.kind === "series" ? " Whole series" + (d.seriesBooks ? " (" + d.seriesBooks + " books)." : ".") : "")
     + (d.total > 1 ? " Copy " + d.copy + " of " + d.total + "." : "");
   const rec = {
-    id, name: bookish ? (author + ": " + d.title) : d.title, cat:"BINGO", itemType: bookish ? "Book" : "Misc",
+    id, name: d.kind === "swag" ? ("Swag from " + author) : (bookish ? (author + ": " + d.title) : d.title), cat: d.kind === "swag" ? "SWAG Bag" : "BINGO", itemType: bookish ? "Book" : "Misc",
     value: d.value || 0, paid: 0, qty: 1, loc:"", notes,
     donorType:"author", donor:author, donorWebsite:donorQr_(data).url, donorQRType:donorQr_(data).type,
     donorPronoun:"her", donorLogo:String(data.logoUrl || ""),
-    needTag:true, tagMade:false, tagPrinted:false, tagAttached:false, onTote:false, tagGenerated:false,
+    needTag: d.kind !== "swag", tagMade:false, tagPrinted:false, tagAttached:false, onTote:false, tagGenerated:false,
     donationTagType: bookish ? "book" : "other",
     source:"author-info", authorSlug:slug, donationKey:d.key,
     _created:now, _mod:now
@@ -1480,11 +1482,15 @@ const _prizeSyncSig = {};
 async function syncDonatedPrizes(author, data){
   try{
     if(!author || author !== currentAuthor || data !== currentData || !currentData) return;
-    if(!Array.isArray(data.donatedBooksList) && data.donationKnowledge !== DON_UNDECIDED_OPT) return;
+    const booksReady = Array.isArray(data.donatedBooksList) || data.donationKnowledge === DON_UNDECIDED_OPT;
+    const swagYes = data.swagPlan === "I'd love to get some of my swag in the totes!";
+    if(!booksReady && !data.swagPlan) return;
     const passed = data.prizesPlan === "I'll pass on donating prizes.";
-    const desired = passed ? [] : desiredDonatedPrizes_(data);
-    // Never wipe an author's prizes just because their list failed to load.
-    if(!desired.length && !passed && !data.donationListStatus) return;
+    const desired = (passed || !booksReady) ? [] : desiredDonatedPrizes_(data);
+    // Never wipe an author's book prizes just because their list failed to load.
+    const protectBooks = !booksReady || (!desired.length && !passed && !data.donationListStatus);
+    // Swag for the tote bags is listed in the Prize Manager under SWAG.
+    if(swagYes) desired.push({key:"swag__1", title:"Swag", kind:"swag", isBook:false, value:0, copy:1, total:1, seriesBooks:0});
     const slug = String(author).toLowerCase().replace(/[^a-z0-9]+/g, "-");
     const sig = JSON.stringify([author, desired.map(d => [d.key, d.title, d.value, d.isBook, d.seriesBooks, d.cover || ""]), data.linkWebsite || "", data.linkInstagram || "", data.linkFacebook || "", data.logoUrl || ""]);
     if(_prizeSyncSig[slug] === sig) return;
@@ -1511,7 +1517,7 @@ async function syncDonatedPrizes(author, data){
       const spare = Object.keys(items).filter(k => k.indexOf("undecided__") === 0 && !wanted[k])
         .sort((a, b) => parseInt(a.split("__")[1], 10) - parseInt(b.split("__")[1], 10));
       for(const d of desired){
-        if(items[d.key] || !spare.length) continue;
+        if(items[d.key] || !spare.length || d.kind === "swag") continue;
         while(spare.length){
           const oldKey = spare.shift();
           const rec = await _fbReq("prizes/p_" + items[oldKey], "GET");
@@ -1525,6 +1531,7 @@ async function syncDonatedPrizes(author, data){
       // Prizes no longer on the author's list
       for(const key of Object.keys(items)){
         if(wanted[key]) continue;
+        if(protectBooks && key.indexOf("swag__") !== 0) continue;
         const id = items[key];
         const rec = await _fbReq("prizes/p_" + id, "GET");
         if(!rec){ delete items[key]; continue; }
