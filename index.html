@@ -1313,10 +1313,14 @@ function reportProgressToHQ(author, data){
     const slug = String(author).toLowerCase().replace(/[^a-z0-9]+/g, "-");
     const body = {
       done, total, todo,
-      prizes: currentData.prizesPlan === "I'll pass on donating prizes." ? "no" : "yes",
-      swag:   currentData.swagPlan   === "I'll pass on adding swag to the totes." ? "no" : "yes",
+      prizes: currentData.prizesPlan === "I'll pass on donating prizes." ? "no" : (currentData.prizesPlan ? "yes" : "undecided"),
+      swag:   currentData.swagPlan   === "I'll pass on adding swag to the totes." ? "no" : (currentData.swagPlan ? "yes" : "undecided"),
+      presale: currentData.preorderPlan === "Yes" ? "yes" : (currentData.preorderPlan === "No" ? "no" : "undecided"),
+      atEvent: currentData.sellingPlan === "I plan to sell books at the Soirée" ? "yes" : (currentData.sellingPlan === "I won't be selling books at the Soirée" ? "no" : "undecided"),
+      prizeCount: 0,
       at: Date.now()
     };
+    try{ if(body.prizes === "yes") body.prizeCount = desiredDonatedPrizes_(currentData).length; }catch(e){}
     fetch(HQ_FIREBASE_URL + "/authorProgress/" + slug + ".json", {
       method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
     }).catch(()=>{});
