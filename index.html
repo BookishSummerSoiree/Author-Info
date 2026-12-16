@@ -1318,6 +1318,8 @@ function reportProgressToHQ(author, data){
       presale: currentData.preorderPlan === "Yes" ? "yes" : (currentData.preorderPlan === "No" ? "no" : "undecided"),
       atEvent: currentData.sellingPlan === "I plan to sell books at the Soirée" ? "yes" : (currentData.sellingPlan === "I won't be selling books at the Soirée" ? "no" : "undecided"),
       prizeCount: 0,
+      bingo: String(currentData.bingoBook || "").trim().slice(0, 120),
+      plansAt: Date.now(),
       at: Date.now()
     };
     try{ if(body.prizes === "yes") body.prizeCount = desiredDonatedPrizes_(currentData).length; }catch(e){}
@@ -2196,6 +2198,39 @@ function renderAdmin(){
   payoutsBtn.textContent = "Presale Payouts";
   payoutsBtn.onclick = () => { currentScreen = "payouts"; render(); };
   card.appendChild(payoutsBtn);
+
+  const progBtn = document.createElement('button');
+  progBtn.className = "btn btn-primary btn-compact";
+  progBtn.style.marginTop = "12px";
+  progBtn.textContent = "Refresh everyone's to-do in HQ";
+  const progMsg = document.createElement('div');
+  progMsg.className = "section-sub";
+  progMsg.style.marginTop = "8px";
+  progBtn.onclick = async () => {
+    if(progBtn.disabled) return;
+    progBtn.disabled = true;
+    const savedAuthor = currentAuthor, savedData = currentData;
+    let ok = 0, failed = [];
+    try{
+      await refreshAuthorsList();
+      const names = (AUTHORS || []).filter(n => n && !/^Author TBD/i.test(n));
+      for(let i = 0; i < names.length; i++){
+        progMsg.textContent = "Updating " + (i + 1) + " of " + names.length + "…";
+        try{
+          const d = await loadAuthorData(names[i], true);
+          currentAuthor = names[i]; currentData = d;
+          reportProgressToHQ(names[i], d);
+          ok++;
+        }catch(e){ failed.push(names[i]); }
+      }
+    } finally {
+      currentAuthor = savedAuthor; currentData = savedData;
+      progBtn.disabled = false;
+    }
+    progMsg.textContent = "Done: " + ok + " updated." + (failed.length ? " Couldn't read: " + failed.join(", ") + "." : "") + " Reopen HQ in a minute.";
+  };
+  card.appendChild(progBtn);
+  card.appendChild(progMsg);
 
   const hr = document.createElement('hr');
   hr.style.cssText = "margin:26px 0;border:none;border-top:1px solid rgba(12,30,61,0.1);";
