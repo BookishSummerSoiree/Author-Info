@@ -1719,9 +1719,56 @@ function seriesInfoMissing(b){
   const n = parseFloat(b.seriesBookNumber), t = parseFloat(b.seriesTotalBooks);
   return !(n > 0) || !(t > 0);
 }
+/* ---------- LIMITED PRESALE COPIES ----------
+   An author can limit how many copies (per format) they have for the presale.
+   Sold counts come from the Orders sheet through the getBookStock action. If that
+   action isn't there yet (older Code.gs), the question simply stays hidden. */
+const _bookStock = { tried:false, ok:false, books:[], loading:false, waiters:[] };
+function loadBookStock(cb){
+  if(cb) _bookStock.waiters.push(cb);
+  if(_bookStock.tried || _bookStock.loading) { if(_bookStock.tried) flushBookStockWaiters_(); return; }
+  _bookStock.loading = true;
+  fetch(APPS_SCRIPT_URL, { method:"POST", headers:{ "Content-Type":"text/plain;charset=utf-8" },
+    body: JSON.stringify({ action:"getBookStock", authorName: currentAuthor }) })
+    .then(r => r.json())
+    .then(j => { _bookStock.ok = !!(j && j.success && Array.isArray(j.books)); _bookStock.books = _bookStock.ok ? j.books : []; })
+    .catch(() => { _bookStock.ok = false; })
+    .then(() => { _bookStock.tried = true; _bookStock.loading = false; flushBookStockWaiters_(); });
+}
+function flushBookStockWaiters_(){ const w = _bookStock.waiters.splice(0); w.forEach(f => { try{ f(); }catch(e){} }); }
+function bookSoldCount(b, fmt){
+  const hit = _bookStock.books.find(x => (b.id && x.id === b.id)) || _bookStock.books.find(x => String(x.title).trim().toLowerCase() === String(b.title || "").trim().toLowerCase());
+  return hit && hit.sold ? (hit.sold[fmt] || 0) : 0;
+}
+function limitFormatLabel(f){ const o = (typeof BOOK_FORMAT_OPTIONS !== "undefined") ? BOOK_FORMAT_OPTIONS.find(x => x.value === f) : null; return o ? o.label : f; }
+// "" = fine, "missing" = limited but a format has no number, "below" = number is under what is already sold.
+function limitProblem(b){
+  if(!b || b.copyLimit !== "Yes") return "";
+  const fl = (Array.isArray(b.formats) && b.formats.length) ? b.formats : ["paperback"];
+  for(let i = 0; i < fl.length; i++){
+    const n = parseInt((b.formatLimits || {})[fl[i]], 10);
+    if(!(n >= 1)) return "missing";
+    if(_bookStock.ok && n < bookSoldCount(b, fl[i])) return "below";
+  }
+  return "";
+}
+function limitProblemText(b){
+  const p = limitProblem(b);
+  if(p === "missing") return "You chose limited copies, so please enter how many copies you will have available in the presale (or choose Unlimited).";
+  if(p === "below"){
+    const fl = (Array.isArray(b.formats) && b.formats.length) ? b.formats : ["paperback"];
+    for(let i = 0; i < fl.length; i++){
+      const sold = bookSoldCount(b, fl[i]);
+      if(parseInt((b.formatLimits || {})[fl[i]], 10) < sold) return sold + " cop" + (sold === 1 ? "y has" : "ies have") + " already been ordered" + (fl.length > 1 ? " (" + limitFormatLabel(fl[i]) + ")" : "") + ", so the number available can't be lower than " + sold + ".";
+    }
+  }
+  return "";
+}
+
 // "missing" = Book X of Y blank; "single" = Book 1 of 1 (not really a series); null = fine.
 function seriesProblem(b){
   if(b && b.bookKind === "") return "kind";
+  if(limitProblem(b)) return "limit";
   if(seriesInfoMissing(b)) return "missing";
   if(b && b.isSeries === "Yes" && parseFloat(b.seriesTotalBooks) === 1) return "single";
   return null;
@@ -4741,6 +4788,7 @@ function emptyPreorderBook(){
     title: "", regularPrice: "", soireePrice: "", tagLine: "", blurb: "",
     coverUrl: "", coverUploadedAt: null,
     bookKind: "", specialEditionNote: "",
+    copyLimit: "No", formatLimits: {},
     isSeries: "", swagSame: "", seriesName: "", seriesBookNumber: "", seriesTotalBooks: "",
     seriesRegularPrice: "", seriesSoireePrice: "",
     _expanded: true
@@ -5067,6 +5115,8 @@ function renderPreorderBooks(step){
     const entryEl = () => entriesWrap.querySelector(`[data-book-entry-id="${bad.id}"]`);
     if(seriesProblem(bad) === "kind"){
       showInfoModal("Please choose whether this is an individual book or a box set before saving.");
+    } else if(seriesProblem(bad) === "limit"){
+      showInfoModal(limitProblemText(bad));
     } else if(seriesProblem(bad) === "missing"){
       showSeriesInfoModal(()=> flashField(entryEl() && entryEl().querySelector('[data-series-num]')));
     } else {
@@ -5638,6 +5688,8 @@ function buildPreorderBookEntryExpanded(book, index, onChange, onTitleChange){
     if(!prob) return false;
     if(prob === "kind"){
       showInfoModal("Please choose whether this is an individual book or a box set before saving.");
+    } else if(prob === "limit"){
+      showInfoModal(limitProblemText(book));
     } else if(prob === "missing"){
       showSeriesInfoModal(()=> flashField(wrap.querySelector('[data-series-num]')));
     } else {
@@ -5725,6 +5777,60 @@ function buildPreorderBookEntryExpanded(book, index, onChange, onTitleChange){
 
   const pricesWrap = document.createElement('div');
   wrap.appendChild(pricesWrap);
+
+  // ---- How many copies for the presale? (unlimited or limited, per format) ----
+  const limitField = document.createElement('div');
+  limitField.className = "field";
+  limitField.innerHTML = `<label>How many of this book do you have to presale?</label>`;
+  const limitRow = document.createElement('div');
+  limitRow.className = "btn-row";
+  limitRow.style.marginTop = "4px";
+  const limitUnlBtn = document.createElement('button');
+  limitUnlBtn.type = "button"; limitUnlBtn.textContent = "Unlimited";
+  const limitLimBtn = document.createElement('button');
+  limitLimBtn.type = "button"; limitLimBtn.textContent = "Limited";
+  limitRow.appendChild(limitUnlBtn); limitRow.appendChild(limitLimBtn);
+  limitField.appendChild(limitRow);
+  const limitEntries = document.createElement('div');
+  limitField.appendChild(limitEntries);
+  wrap.insertBefore(limitField, pricesWrap);
+  function renderLimit(){
+    const on = book.copyLimit === "Yes";
+    limitUnlBtn.className = "btn btn-compact " + (!on ? "btn-primary" : "btn-secondary");
+    limitLimBtn.className = "btn btn-compact " + (on ? "btn-primary" : "btn-secondary");
+    limitEntries.innerHTML = "";
+    const answered = book.bookKind === "individual" || book.bookKind === "boxset";
+    limitField.style.display = (answered && (_bookStock.ok || on)) ? "" : "none";
+    if(!on) return;
+    book.formatLimits = book.formatLimits || {};
+    const fl = bookFormatList(book);
+    fl.forEach(f => {
+      const row = document.createElement('div');
+      row.style.marginTop = "10px";
+      const lab = document.createElement('label');
+      lab.style.cssText = "display:block;margin-bottom:4px;";
+      lab.textContent = "How many copies will you have available in the presale?" + (fl.length > 1 ? " (" + limitFormatLabel(f) + ")" : "");
+      const inp = document.createElement('input');
+      inp.type = "number"; inp.inputMode = "numeric"; inp.step = "1"; inp.min = "1";
+      inp.style.maxWidth = "160px";
+      inp.value = book.formatLimits[f] || "";
+      const soldNote = document.createElement('div');
+      soldNote.className = "help";
+      soldNote.style.cssText = "margin-top:4px;font-size:12px;";
+      const paintSold = () => {
+        const sold = _bookStock.ok ? bookSoldCount(book, f) : 0;
+        const n = parseInt(book.formatLimits[f], 10);
+        soldNote.textContent = sold > 0 ? (sold + " already ordered" + (n >= 1 ? ", so " + Math.max(0, n - sold) + " left" : "")) : "";
+      };
+      inp.addEventListener('input', ()=>{ book.formatLimits[f] = inp.value.replace(/[^0-9]/g, ""); paintSold(); });
+      paintSold();
+      row.appendChild(lab); row.appendChild(inp); row.appendChild(soldNote);
+      limitEntries.appendChild(row);
+    });
+  }
+  limitUnlBtn.onclick = () => { book.copyLimit = "No"; renderLimit(); };
+  limitLimBtn.onclick = () => { book.copyLimit = "Yes"; renderLimit(); };
+  loadBookStock(() => renderLimit());
   const soireeWrap = document.createElement('div');
   wrap.appendChild(soireeWrap);
 
@@ -6046,6 +6152,7 @@ function buildPreorderBookEntryExpanded(book, index, onChange, onTitleChange){
         renderCovers();
         renderSpecialNote();
         applyBoxSetRule();
+        renderLimit();
       });
       lbl.appendChild(cb);
       lbl.appendChild(document.createTextNode(opt.label));
@@ -6104,6 +6211,7 @@ function buildPreorderBookEntryExpanded(book, index, onChange, onTitleChange){
     renderSpecialNote();
     applyKindVisibility();
     applyBoxSetRule();
+    renderLimit();
     recomputeSeriesPrices();
   }
   kindIndBtn.onclick = () => setKind("individual");
@@ -6116,6 +6224,7 @@ function buildPreorderBookEntryExpanded(book, index, onChange, onTitleChange){
   renderSpecialNote();
   styleKindBtns();
   applyKindVisibility();
+  renderLimit();
 
   const seriesField = document.createElement('div');
   seriesField.className = "field";
