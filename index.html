@@ -1729,7 +1729,8 @@ function loadBookStock(cb){
   if(cb) _bookStock.waiters.push(cb);
   if(_bookStock.tried || _bookStock.loading) { if(_bookStock.tried) flushBookStockWaiters_(); return; }
   _bookStock.loading = true;
-  fetch(APPS_SCRIPT_URL, { method:"POST", headers:{ "Content-Type":"text/plain;charset=utf-8" },
+  const _ac = (typeof AbortController!=="undefined") ? new AbortController() : null; if(_ac) setTimeout(()=>_ac.abort(), 25000);
+  fetch(APPS_SCRIPT_URL, { method:"POST", signal:_ac?_ac.signal:undefined, headers:{ "Content-Type":"text/plain;charset=utf-8" },
     body: JSON.stringify({ action:"getBookStock", authorName: currentAuthor }) })
     .then(r => r.json())
     .then(j => { _bookStock.ok = !!(j && j.success && Array.isArray(j.books)); _bookStock.books = _bookStock.ok ? j.books : []; if(!_bookStock.ok) _bookStock.err = String((j && j.error) || "unexpected reply from the server"); })
@@ -5801,13 +5802,13 @@ function buildPreorderBookEntryExpanded(book, index, onChange, onTitleChange){
     limitLimBtn.className = "btn btn-compact " + (on ? "btn-primary" : "btn-secondary");
     limitEntries.innerHTML = "";
     const answered = book.bookKind === "individual" || book.bookKind === "boxset";
-    limitField.style.display = (answered && (_bookStock.ok || on || _bookStock.tried)) ? "" : "none";
+    limitField.style.display = answered ? "" : "none";
     limitRow.style.display = (_bookStock.ok || on) ? "" : "none";
     if(!_bookStock.ok && !on){
       const note = document.createElement('div');
       note.className = "help";
       note.style.cssText = "font-size:12px;opacity:.7;";
-      note.textContent = "(Copy limits aren't available yet: " + (_bookStock.err || "no answer from the server") + ")";
+      note.textContent = _bookStock.tried ? "(Copy limits aren't available yet: " + (_bookStock.err || "no answer from the server") + ")" : "(Checking copy limits…)";
       limitEntries.appendChild(note);
       return;
     }
